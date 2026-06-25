@@ -1,0 +1,164 @@
+1. Phân tích các trường hợp biên
+Khi đọc dữ liệu JSON từ hệ thống Core Banking cũ có thể gặp các lỗi sau:
+JSON không đúng cú pháp → ObjectMapper parse thất bại.
+Thiếu trường id.
+id rỗng hoặc chỉ chứa khoảng trắng.
+Thiếu trường amount.
+amount là chuỗi không phải số (ví dụ: "abc").
+amount <= 0.
+Thiếu trường status.
+status không thuộc tập giá trị SUCCESS, FAILED.
+Thiếu trường transactionDate.
+transactionDate sai định dạng DateTime.
+Một bản ghi lỗi không được làm dừng toàn bộ quá trình import.
+Cần ghi log chi tiết lý do bỏ qua từng bản ghi lỗi.
+2. Prompt tối ưu
+Bạn là Senior Java Developer chuyên Spring Boot và Java 17.
+Nhiệm vụ: Sinh mã nguồn hoàn chỉnh cho chức năng import giao dịch từ chuỗi JSON thô.
+Yêu cầu thực hiện theo đúng thứ tự:
+
+BƯỚC 1 - PHÂN TÍCH
+Liệt kê các trường hợp biên có thể xảy ra.
+Giải thích cách xử lý từng trường hợp.
+
+BƯỚC 2 - DRY RUN / COT
+Trình bày luồng xử lý từng bước.
+Phác thảo thuật toán bằng pseudocode.
+Mô tả cách validate dữ liệu trước khi tạo DTO.
+
+BƯỚC 3 - SINH MÃ NGUỒN
+Tạo:
+TransactionDTO là Java Record:
+public record TransactionDTO(
+    String id,
+    BigDecimal amount,
+    String status,
+    LocalDateTime transactionDate
+) {}
+TransactionParser:
+Java 17.
+Sử dụng Jackson ObjectMapper.
+Input: String rawJson.
+Output: List<TransactionDTO>.
+Parse JSON Array chứa các trường:
+id, amount, status, transactionDate.
+Validation:
+id không được null hoặc rỗng.
+amount phải là số và > 0.
+status chỉ nhận SUCCESS hoặc FAILED.
+transactionDate phải parse được sang LocalDateTime.
+Nếu bản ghi không hợp lệ:
+Ghi log lỗi bằng SLF4J Logger.
+Bỏ qua bản ghi đó.
+Không được throw exception làm dừng toàn bộ tiến trình.
+Yêu cầu chất lượng:
+Clean Code.
+Tách nhỏ method validate.
+Có xử lý exception tổng thể khi JSON sai cú pháp.
+Sử dụng Optional nếu phù hợp.
+
+BƯỚC 4 - MINH HỌA
+Cho ví dụ JSON chứa cả dữ liệu đúng và sai.
+Dry-run từng bản ghi.
+In kết quả cuối cùng sau khi parse.
+3. Minh chứng chạy thực tế (mẫu phản hồi AI)
+Phác thảo thuật toán
+Input: rawJson
+
+1. Parse JSON thành JsonNode Array.
+2. Duyệt từng phần tử.
+3. Đọc id.
+   - Nếu null hoặc rỗng -> log lỗi -> bỏ qua.
+4. Đọc amount.
+   - Nếu không parse được số -> log lỗi -> bỏ qua.
+   - Nếu <= 0 -> log lỗi -> bỏ qua.
+5. Đọc status.
+   - Nếu khác SUCCESS hoặc FAILED -> log lỗi -> bỏ qua.
+6. Đọc transactionDate.
+   - Nếu parse LocalDateTime thất bại -> log lỗi -> bỏ qua.
+7. Tạo TransactionDTO và thêm vào List.
+8. Trả về List<TransactionDTO>.
+TransactionDTO
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+
+public record TransactionDTO(
+        String id,
+        BigDecimal amount,
+        String status,
+        LocalDateTime transactionDate
+) {
+}
+TransactionParser
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+public class TransactionParser {
+    private static final Logger log =
+            LoggerFactory.getLogger(TransactionParser.class);
+    private final ObjectMapper objectMapper;
+    public TransactionParser(ObjectMapper objectMapper) {
+        this.objectMapper = objectMapper;
+    }
+    public List<TransactionDTO> parse(String rawJson) {
+        List<TransactionDTO> result = new ArrayList<>();
+        try {
+            JsonNode root = objectMapper.readTree(rawJson);
+            for (JsonNode node : root) {
+                try {
+                    String id = node.path("id").asText();
+                    if (id == null || id.isBlank()) {
+                        log.error("Invalid id");
+                        continue;
+                    }
+                    BigDecimal amount;
+                    try {
+                        amount = new BigDecimal(
+                                node.path("amount").asText());
+                    } catch (Exception ex) {
+                        log.error("Invalid amount for id={}", id);
+                        continue;
+                    }
+                    if (amount.compareTo(BigDecimal.ZERO) <= 0) {
+                        log.error("Amount must be > 0 for id={}", id);
+                        continue;
+                    }
+                    String status =
+                            node.path("status").asText();
+                    if (!"SUCCESS".equals(status)
+                            && !"FAILED".equals(status)) {
+                        log.error("Invalid status for id={}", id);
+                        continue;
+                    }
+                    LocalDateTime transactionDate;
+                    try {
+                        transactionDate = LocalDateTime.parse(
+                                node.path("transactionDate").asText());
+                    } catch (Exception ex) {
+                        log.error("Invalid date for id={}", id);
+                        continue;
+                    }
+                    result.add(
+                            new TransactionDTO(
+                                    id,
+                                    amount,
+                                    status,
+                                    transactionDate
+                            )
+                    );
+                } catch (Exception ex) {
+                    log.error("Record skipped", ex);
+                }
+            }
+        } catch (Exception ex) {
+            log.error("Invalid JSON format", ex);
+        }
+        return result;
+    }
+}
